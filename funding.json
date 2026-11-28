@@ -8,7 +8,7 @@
     "phone": "",
     "description": "Open source developer maintaining Croner, @hexagon/base64 and other libraries.",
     "webpageUrl": {
-      "url": "https://github.com/hexagon"
+      "url": "https://github.com/Hexagon"
     }
   },
   "projects": [
@@ -17,10 +17,12 @@
       "name": "@hexagon/base64",
       "description": "Base64 and base64url to string or ArrayBuffer, and back. Works in Node, Deno and the browser.",
       "webpageUrl": {
-        "url": "https://github.com/hexagon/base64"
+        "url": "https://github.com/Hexagon/base64",
+        "wellKnown": "https://github.com/Hexagon/base64/blob/main/.well-known/funding-manifest-urls"
       },
       "repositoryUrl": {
-        "url": "https://github.com/hexagon/base64"
+        "url": "https://github.com/Hexagon/base64",
+        "wellKnown": "https://github.com/Hexagon/base64/blob/main/.well-known/funding-manifest-urls"
       },
       "licenses": [
         "spdx:MIT"
