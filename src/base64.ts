@@ -71,12 +71,14 @@ function toArrayBuffer(data: string, urlMode?: boolean): ArrayBuffer {
  * Convenience function for creating a base64 encoded string from an ArrayBuffer instance
  * @public
  *
- * @param {ArrayBuffer} arrBuf - ArrayBuffer to be encoded
+ * @param {ArrayBuffer | SharedArrayBuffer | Uint8Array} arrBuf - ArrayBuffer, SharedArrayBuffer, or Uint8Array to be encoded
  * @param {boolean} [urlMode] - If set to true, URL mode string will be returned
  * @returns {string} - Base64 representation of data
  */
-function fromArrayBuffer(arrBuf: ArrayBuffer, urlMode?: boolean): string {
-  const bytes = new Uint8Array(arrBuf);
+function fromArrayBuffer(arrBuf: ArrayBuffer | SharedArrayBuffer | Uint8Array, urlMode?: boolean): string {
+  const bytes = "buffer" in arrBuf
+    ? arrBuf
+    : new Uint8Array(arrBuf);
   let i,
     result = "";
 
