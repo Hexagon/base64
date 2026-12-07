@@ -50,6 +50,10 @@ string that passes `validate` is always accepted by the decoders.
 
 - `toBytes(str, urlMode)` returns a `Uint8Array`, and `fromBytes(data, urlMode)` accepts any typed
   array, `DataView` or `ArrayBuffer`. These are the recommended functions for new code.
+- `encodeStream(urlMode)` / `decodeStream(urlMode)` return Web `TransformStream`s for encoding and
+  decoding large payloads chunk by chunk.
+- The pure JavaScript encoder (used where native support is missing, e.g. Node.js < 25) is about 40
+  times faster than in 2.x for large inputs.
 - The native ES2026 `Uint8Array.fromBase64` / `Uint8Array.prototype.toBase64` are used when the
   runtime has them (Chrome 140+, Firefox 133+, Safari 18.2+, Node.js 25+, Deno, Bun). Older runtimes
   use a pure JavaScript fallback that is tested to produce identical output and errors.

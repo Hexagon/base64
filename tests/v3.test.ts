@@ -1,7 +1,15 @@
 import { assertEquals, assertThrows } from "@std/assert";
 import { test } from "@cross/test";
 
-import base64Default, { base64, fromArrayBuffer, fromBytes, toBytes } from "../src/base64.ts";
+import base64Default, {
+  base64,
+  decodeStream,
+  encodeStream,
+  fromArrayBuffer,
+  fromBytes,
+  toBytes,
+} from "../src/base64.ts";
+import * as activeExports from "../src/base64.ts";
 
 // Load a second copy of the module with the native ES2026 methods hidden, to test the fallback
 // deno-lint-ignore no-explicit-any
@@ -9,7 +17,8 @@ const U = Uint8Array as any, P = Uint8Array.prototype as any;
 const nativeFrom = U.fromBase64, nativeTo = P.toBase64;
 delete U.fromBase64;
 delete P.toBase64;
-const fallback = (await import("../src/base64.ts?fallback")).base64;
+const fallbackExports = await import("../src/base64.ts?fallback");
+const fallback = fallbackExports.base64;
 if (nativeFrom) U.fromBase64 = nativeFrom;
 if (nativeTo) P.toBase64 = nativeTo;
 
@@ -110,4 +119,98 @@ test("Round trip of all byte values, named exports", function () {
     assertEquals(toBytes(fromBytes(bytes, url), url), bytes);
     assertEquals(new Uint8Array(base64.toArrayBuffer(fromArrayBuffer(bytes.buffer, url), url)), bytes);
   }
+});
+
+// Streams: split input at random points, the result must equal the one-shot functions
+async function pipe<I, O>(stream: TransformStream<I, O>, chunks: I[]): Promise<O[]> {
+  const out: O[] = [];
+  const writing = (async () => {
+    const writer = stream.writable.getWriter();
+    for (const c of chunks) await writer.write(c);
+    await writer.close();
+  })();
+  const reading = (async () => {
+    for await (const c of stream.readable as unknown as AsyncIterable<O>) out.push(c);
+  })();
+  const [w, r] = await Promise.allSettled([writing, reading]);
+  if (r.status === "rejected") throw r.reason;
+  if (w.status === "rejected") throw w.reason;
+  return out;
+}
+const split = <T extends { length: number; slice(a: number, b?: number): T }>(
+  data: T,
+  rand: (n: number) => number,
+): T[] => {
+  const parts: T[] = [];
+  let i = 0;
+  while (i < data.length) {
+    const n = rand(6);
+    parts.push(data.slice(i, i + n));
+    i += n;
+  }
+  return parts;
+};
+const concat = (parts: Uint8Array[]) => {
+  const out = new Uint8Array(parts.reduce((n, p) => n + p.length, 0));
+  let o = 0;
+  for (const p of parts) out.set(p, (o += p.length) - p.length);
+  return out;
+};
+
+const streamImpls = [
+  ["active", { ...activeExports, pipeThrough: pipe }],
+  ["fallback", { ...fallbackExports, pipeThrough: pipe }],
+] as const;
+for (const [name, b] of streamImpls) {
+  test(`[${name}] encodeStream matches fromBytes for any chunking`, async function () {
+    let seed = 7;
+    const rand = (n: number) => (seed = (seed * 1103515245 + 12345) % 2147483648) % n;
+    for (let i = 0; i < 500; i++) {
+      const bytes = new Uint8Array(rand(40)).map(() => rand(256));
+      for (const url of [false, true]) {
+        const out = await b.pipeThrough(b.encodeStream(url), split(bytes, rand));
+        assertEquals(out.join(""), b.base64.fromBytes(bytes, url));
+      }
+    }
+  });
+
+  test(`[${name}] decodeStream matches toBytes for any chunking`, async function () {
+    let seed = 11;
+    const rand = (n: number) => (seed = (seed * 1103515245 + 12345) % 2147483648) % n;
+    const alphabet = "AQgz09+/-_= \n=";
+    const oneShot = (s: string, url: boolean) => {
+      try {
+        return Array.from(b.base64.toBytes(s, url)).join(",");
+      } catch (e) {
+        return (e as Error).name;
+      }
+    };
+    for (let i = 0; i < 3000; i++) {
+      let s = "";
+      for (let j = rand(14); j > 0; j--) s += alphabet[rand(alphabet.length)];
+      for (const url of [false, true]) {
+        let streamed: string;
+        try {
+          streamed = Array.from(concat(await b.pipeThrough(b.decodeStream(url), split(s, rand))))
+            .join(",");
+        } catch (e) {
+          streamed = (e as Error).name;
+        }
+        assertEquals(streamed, oneShot(s, url), JSON.stringify(s));
+      }
+    }
+  });
+}
+
+test("encodeStream copies its carry, so producers may reuse buffers", async function () {
+  const buf = new Uint8Array([1, 2, 3, 4]);
+  const chunks = [buf.subarray(0, 2), new Uint8Array([3, 4])];
+  const stream = encodeStream();
+  const writer = stream.writable.getWriter();
+  const reading = new Response(stream.readable.pipeThrough(new TextEncoderStream())).text();
+  await writer.write(chunks[0]);
+  buf.fill(0);
+  await writer.write(chunks[1]);
+  await writer.close();
+  assertEquals(await reading, "AQIDBA==");
 });

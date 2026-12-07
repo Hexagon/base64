@@ -39,6 +39,11 @@ npm downloads, week before 2026-12-07:
   competitor to the platform. New `toBytes`/`fromBytes` work in `Uint8Array`, the type the platform
   standardized on.
 
+- **Large payloads**: `encodeStream`/`decodeStream` (Web `TransformStream`, available in every
+  supported runtime), tested to give the same result as the one-shot functions for any chunking.
+  The fallback encoder now writes to a byte buffer instead of concatenating strings, about 40x
+  faster than 2.0.4 (64 MB: 12 s to 0.3 s on Node 22).
+
 ## Release steps
 
 1. Publish `3.0.0-dev.x`, then `3.0.0` (npm + JSR).

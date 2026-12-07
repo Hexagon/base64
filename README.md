@@ -16,9 +16,10 @@ Encode, decode and validate base64/base64url to string/arraybuffer and vice-vers
 *   Uses the native ES2026 `Uint8Array.fromBase64`/`toBase64` when available, with an identical
     pure JavaScript fallback everywhere else
 *   Strict: invalid input throws a `SyntaxError` instead of decoding to garbage
+*   Streaming encode/decode of large payloads with standard Web Streams
 *   Validate / identify base64 and base64url
 *   Works in Node.js >=18 (both require and import), Deno, Bun and browsers (UMD or ES-module).
-*   Includes [TypeScript](https://www.typescriptlang.org/) typings. Zero dependencies, ~2.4 kB minified.
+*   Includes [TypeScript](https://www.typescriptlang.org/) typings. Zero dependencies, ~3 kB minified.
 
 > **Upgrading from 1.x or 2.x?** 3.x is a drop-in replacement for both, `import base64 from` and
 > `import { base64 } from` both work. See the [migration guide](https://base64.56k.guru/migration.html).
@@ -63,6 +64,9 @@ For browser/cdn usage, refer to the documentation.
 
  - __fromString(str, urlMode)__ - Encodes `String` into base64 string(base64url string if urlMode is true)
  - __toString(str, urlMode)__ - Decodes base64 or base64url string to `String`
+
+- __encodeStream(urlMode)__ - `TransformStream` from binary chunks to base64 string chunks, for large payloads
+- __decodeStream(urlMode)__ - `TransformStream` from base64 string chunks to `Uint8Array` chunks
 
 - __validate(str, urlMode)__ - Returns true if `String` str is valid base64/base64url depending on urlMode
 

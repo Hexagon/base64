@@ -64,26 +64,37 @@ function asBytes(data: BinaryInput): Uint8Array {
   return new Uint8Array(data);
 }
 
+// Character codes of each alphabet, used by the fallback encoder
+const codes = new Uint8Array(64).map((_, i) => chars.charCodeAt(i));
+const codesUrl = new Uint8Array(64).map((_, i) => charsUrl.charCodeAt(i));
+
 function encodeFallback(bytes: Uint8Array, urlMode: boolean): string {
-  const target = urlMode ? charsUrl : chars;
+  const target = urlMode ? codesUrl : codes;
   const len = bytes.length;
   const full = len - (len % 3);
-  let result = "";
+  const remainder = len - full;
+  // Write ASCII codes to a buffer and decode once, much faster than string concatenation
+  const out = new Uint8Array(
+    (full / 3) * 4 + (remainder ? (urlMode ? remainder + 1 : 4) : 0),
+  );
+  let p = 0;
   let i = 0;
   for (; i < full; i += 3) {
     const n = (bytes[i] << 16) | (bytes[i + 1] << 8) | bytes[i + 2];
-    result += target[n >> 18] + target[(n >> 12) & 63] + target[(n >> 6) & 63] + target[n & 63];
+    out[p++] = target[n >> 18];
+    out[p++] = target[(n >> 12) & 63];
+    out[p++] = target[(n >> 6) & 63];
+    out[p++] = target[n & 63];
   }
-  const remainder = len - full;
-  if (remainder === 1) {
-    const n = bytes[i] << 16;
-    result += target[n >> 18] + target[(n >> 12) & 63] + (urlMode ? "" : "==");
-  } else if (remainder === 2) {
-    const n = (bytes[i] << 16) | (bytes[i + 1] << 8);
-    result += target[n >> 18] + target[(n >> 12) & 63] + target[(n >> 6) & 63] +
-      (urlMode ? "" : "=");
+  if (remainder) {
+    const n = (bytes[i] << 16) | (remainder === 2 ? bytes[i + 1] << 8 : 0);
+    out[p++] = target[n >> 18];
+    out[p++] = target[(n >> 12) & 63];
+    if (remainder === 2) out[p++] = target[(n >> 6) & 63];
+    if (!urlMode) { while (p < out.length) out[p++] = 61; // "="
+     }
   }
-  return result;
+  return new TextDecoder().decode(out);
 }
 
 function decodeFallback(input: string, urlMode: boolean): Uint8Array {
@@ -246,6 +257,76 @@ function validate(encoded: string, urlMode?: boolean): boolean {
 }
 
 /**
+ * Create a stream that encodes binary chunks to base64 (or unpadded base64url if `urlMode` is
+ * true). The concatenated output equals `fromBytes` of the concatenated input, however the input
+ * is split into chunks. Not part of the `base64` object, so bundlers can drop it when unused.
+ * @public
+ *
+ * @example
+ * const response = await fetch(url);
+ * const encoded = response.body!.pipeThrough(encodeStream());
+ *
+ * @param {boolean} [urlMode] - If set to true, base64url without padding is produced
+ * @returns {TransformStream<BinaryInput, string>} - Stream of base64 string chunks
+ */
+function encodeStream(urlMode?: boolean): TransformStream<BinaryInput, string> {
+  let carry = new Uint8Array(0);
+  return new TransformStream<BinaryInput, string>({
+    transform(chunk, controller) {
+      let bytes = asBytes(chunk);
+      if (carry.length) {
+        const merged = new Uint8Array(carry.length + bytes.length);
+        merged.set(carry);
+        merged.set(bytes, carry.length);
+        bytes = merged;
+      }
+      const usable = bytes.length - (bytes.length % 3);
+      if (usable) controller.enqueue(fromBytes(bytes.subarray(0, usable), urlMode));
+      // Copy the remainder, the producer may reuse the chunk's buffer
+      carry = bytes.slice(usable);
+    },
+    flush(controller) {
+      if (carry.length) controller.enqueue(fromBytes(carry, urlMode));
+    },
+  });
+}
+
+/**
+ * Create a stream that decodes base64 (or base64url if `urlMode` is true) string chunks to bytes.
+ * Accepts and rejects exactly the same input as `toBytes`, however the input is split into
+ * chunks; on invalid input the stream errors with a `SyntaxError`.
+ * Not part of the `base64` object, so bundlers can drop it when unused.
+ * @public
+ *
+ * @example
+ * const bytes = textStream.pipeThrough(decodeStream(true));
+ *
+ * @param {boolean} [urlMode] - If set to true, base64url is expected
+ * @returns {TransformStream<string, Uint8Array>} - Stream of decoded chunks
+ */
+function decodeStream(urlMode?: boolean): TransformStream<string, Uint8Array> {
+  let carry = "";
+  return new TransformStream<string, Uint8Array>({
+    transform(chunk, controller) {
+      assertString(chunk);
+      const data = carry + chunk.replace(whitespace, "");
+      const padStart = data.indexOf("=");
+      let usable = padStart === -1 ? data.length : padStart;
+      usable -= usable % 4;
+      if (usable) controller.enqueue(toBytes(data.substring(0, usable), urlMode));
+      carry = data.substring(usable);
+      // Once padding is seen, only the final (at most 4 character) quantum may remain
+      if (padStart !== -1 && carry.length > 4) {
+        throw new SyntaxError("Invalid base64 padding");
+      }
+    },
+    flush(controller) {
+      if (carry) controller.enqueue(toBytes(carry, urlMode));
+    },
+  });
+}
+
+/**
  * @namespace base64
  */
 const base64 = {
@@ -260,6 +341,8 @@ const base64 = {
 
 export {
   base64,
+  decodeStream,
+  encodeStream,
   fromArrayBuffer,
   fromBytes,
   fromString,

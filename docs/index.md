@@ -15,6 +15,7 @@ This library is your go-to solution for encoding, decoding, and validating base6
 - Convert to/from string, `Uint8Array`/`Buffer`/any typed array, or `ArrayBuffer`
 - Uses the native ES2026 `Uint8Array.fromBase64`/`toBase64` when available, with an identical pure JavaScript fallback
 - Strict: invalid input throws a `SyntaxError` instead of decoding to garbage
+- Streaming encode/decode of large payloads with standard Web Streams
 - Validate / identify base64 and base64url
 - Works in Node.js >=18 (both require and import), Deno, Bun and browsers (UMD or ES-module).
 - Includes [TypeScript](https://www.typescriptlang.org/) typings.
@@ -102,6 +103,36 @@ This method decodes a base64 or base64url string to a regular string.
 
 - **str** (`String`): The base64 or base64url encoded string that needs to be decoded.
 - **urlMode** (`Boolean`, Optional): When set to true, it expects a base64url string. Default is `false`.
+
+## encodeStream(urlMode) / decodeStream(urlMode)
+
+For large payloads, these return standard Web `TransformStream`s, so data is processed chunk by
+chunk instead of being held in memory as a whole. They work in Node.js >= 18, Deno, Bun and browsers.
+
+- `encodeStream` takes binary chunks (`Uint8Array`, `Buffer`, any typed array or `ArrayBuffer`) and
+  produces base64 string chunks.
+- `decodeStream` takes string chunks and produces `Uint8Array` chunks.
+
+The output is identical to `fromBytes`/`toBytes` on the whole input, regardless of how the input is
+split into chunks. Invalid input errors the stream with a `SyntaxError`.
+
+```javascript
+import { decodeStream, encodeStream } from "@hexagon/base64";
+
+// Encode a download to base64 without buffering it
+const response = await fetch("https://example.com/large-file.bin");
+const base64Text = response.body.pipeThrough(encodeStream());
+
+// Decode a base64 text stream back to bytes
+const bytes = base64Text.pipeThrough(decodeStream());
+```
+
+These are named exports only, not members of the `base64` object, so bundlers can drop them when
+unused.
+
+### Parameters
+
+- **urlMode** (`Boolean`, Optional): When set to true, base64url is produced/expected. Default is `false`.
 
 ## validate(str, urlMode)
 
