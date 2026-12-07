@@ -1,160 +1,273 @@
+/**
+ * @hexagon/base64 - base64 and base64url encoding, decoding and validation.
+ *
+ * Uses the native `Uint8Array.prototype.toBase64` / `Uint8Array.fromBase64` (ES2026) when the
+ * runtime provides them, and an equivalent pure JavaScript implementation otherwise.
+ *
+ * @module
+ */
+
+/** Anything that can be encoded: an `ArrayBuffer`, a `SharedArrayBuffer` or any typed array/`DataView`. */
+export type BinaryInput = ArrayBufferLike | ArrayBufferView;
+
 // Regular base64 characters
 const chars = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
 
 // Base64url characters
 const charsUrl = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
 
-const genLookup = (target: string): Uint8Array | number[] => {
-  const lookupTemp = typeof Uint8Array === "undefined" ? [] : new Uint8Array(256);
-  const len = chars.length;
-  for (let i = 0; i < len; i++) {
-    lookupTemp[target.charCodeAt(i)] = i;
+// Lookup tables, 255 marks an invalid character
+const genLookup = (alphabet: string): Uint8Array => {
+  const table = new Uint8Array(256).fill(255);
+  for (let i = 0; i < alphabet.length; i++) {
+    table[alphabet.charCodeAt(i)] = i;
   }
-  return lookupTemp;
+  return table;
 };
-
-// Use a lookup table to find the index.
-const lookup = genLookup(chars) as Uint8Array | number[];
-const lookupUrl = genLookup(charsUrl) as Uint8Array | number[];
+const lookup = genLookup(chars);
+const lookupUrl = genLookup(charsUrl);
 
 /**
- * Pre-calculated regexes for validating base64 and base64url
+ * Validation patterns. Base64 padding is optional but must be correct when present,
+ * base64url must not be padded (RFC 4648 section 5 / RFC 7515).
  */
-const base64UrlPattern = /^[-A-Za-z0-9\-_]*$/;
-const base64Pattern = /^[-A-Za-z0-9+/]*={0,3}$/;
+const base64Pattern = /^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}(?:==)?|[A-Za-z0-9+/]{3}=?)?$/;
+const base64UrlPattern = /^(?:[A-Za-z0-9\-_]{4})*(?:[A-Za-z0-9\-_]{2,3})?$/;
+
+// ASCII whitespace, ignored when decoding (same set as the native implementation)
+const whitespace = /[\t\n\f\r ]/g;
 
 /**
-   * Convenience function for converting a base64 encoded string to an ArrayBuffer instance
-   * @public
-   *
-   * @param {string} data - Base64 representation of data
-   * @param {boolean} [urlMode] - If set to true, URL mode string will be expected
-   * @returns {ArrayBuffer} - Decoded
- data
-   */
-function toArrayBuffer(data: string, urlMode?: boolean): ArrayBuffer {
-  const len = data.length;
-  let bufferLength = data.length * 0.75,
-    i,
-    p = 0,
-    encoded1,
-    encoded2,
-    encoded3,
-    encoded4;
+ * Native ES2026 base64 support (Chrome 140+, Firefox 133+, Safari 18.2+, Node 25+, Deno, Bun)
+ */
+interface NativeUint8ArrayConstructor {
+  fromBase64(
+    str: string,
+    options?: { alphabet?: "base64" | "base64url"; lastChunkHandling?: "loose" },
+  ): Uint8Array;
+}
+interface NativeUint8Array {
+  toBase64(options?: { alphabet?: "base64" | "base64url"; omitPadding?: boolean }): string;
+}
+const hasNative = typeof (Uint8Array as unknown as Partial<NativeUint8ArrayConstructor>)
+      .fromBase64 === "function" &&
+  typeof (Uint8Array.prototype as unknown as Partial<NativeUint8Array>).toBase64 === "function";
 
-  if (data[data.length - 1] === "=") {
-    bufferLength--;
-    if (data[data.length - 2] === "=") {
-      bufferLength--;
-    }
+/**
+ * Get an Uint8Array view of the input, respecting byteOffset/byteLength of views. Never copies.
+ */
+function asBytes(data: BinaryInput): Uint8Array {
+  if (data instanceof Uint8Array) return data;
+  if (ArrayBuffer.isView(data)) {
+    return new Uint8Array(data.buffer, data.byteOffset, data.byteLength);
   }
-
-  const arraybuffer = new ArrayBuffer(bufferLength),
-    bytes = new Uint8Array(arraybuffer),
-    target = urlMode ? lookupUrl : lookup;
-
-  for (i = 0; i < len; i += 4) {
-    encoded1 = target[data.charCodeAt(i)];
-    encoded2 = target[data.charCodeAt(i + 1)];
-    encoded3 = target[data.charCodeAt(i + 2)];
-    encoded4 = target[data.charCodeAt(i + 3)];
-
-    bytes[p++] = (encoded1 << 2) | (encoded2 >> 4);
-    bytes[p++] = ((encoded2 & 15) << 4) | (encoded3 >> 2);
-    bytes[p++] = ((encoded3 & 3) << 6) | (encoded4 & 63);
-  }
-
-  return arraybuffer;
+  return new Uint8Array(data);
 }
 
-/**
- * Convenience function for creating a base64 encoded string from an ArrayBuffer instance
- * @public
- *
- * @param {ArrayBuffer} arrBuf - ArrayBuffer to be encoded
- * @param {boolean} [urlMode] - If set to true, URL mode string will be returned
- * @returns {string} - Base64 representation of data
- */
-function fromArrayBuffer(arrBuf: ArrayBuffer, urlMode?: boolean): string {
-  const bytes = new Uint8Array(arrBuf);
-  let i,
-    result = "";
-
-  const len = bytes.length,
-    target = urlMode ? charsUrl : chars;
-
-  for (i = 0; i < len; i += 3) {
-    result += target[bytes[i] >> 2];
-    result += target[((bytes[i] & 3) << 4) | (bytes[i + 1] >> 4)];
-    result += target[((bytes[i + 1] & 15) << 2) | (bytes[i + 2] >> 6)];
-    result += target[bytes[i + 2] & 63];
+function encodeFallback(bytes: Uint8Array, urlMode: boolean): string {
+  const target = urlMode ? charsUrl : chars;
+  const len = bytes.length;
+  const full = len - (len % 3);
+  let result = "";
+  let i = 0;
+  for (; i < full; i += 3) {
+    const n = (bytes[i] << 16) | (bytes[i + 1] << 8) | bytes[i + 2];
+    result += target[n >> 18] + target[(n >> 12) & 63] + target[(n >> 6) & 63] + target[n & 63];
   }
-
-  const remainder = len % 3;
-  if (remainder === 2) {
-    result = result.substring(0, result.length - 1) + (urlMode ? "" : "=");
-  } else if (remainder === 1) {
-    result = result.substring(0, result.length - 2) + (urlMode ? "" : "==");
+  const remainder = len - full;
+  if (remainder === 1) {
+    const n = bytes[i] << 16;
+    result += target[n >> 18] + target[(n >> 12) & 63] + (urlMode ? "" : "==");
+  } else if (remainder === 2) {
+    const n = (bytes[i] << 16) | (bytes[i + 1] << 8);
+    result += target[n >> 18] + target[(n >> 12) & 63] + target[(n >> 6) & 63] +
+      (urlMode ? "" : "=");
   }
-
   return result;
 }
 
-/**
- * Convenience function for converting base64 to string
- * @public
- *
- * @param {string} str - Base64 encoded string to be decoded
- * @param {boolean} [urlMode] - If set to true, URL mode string will be expected
- * @returns {string} - Decoded string
- */
-function toString(str: string, urlMode?: boolean): string {
-  return new TextDecoder().decode(toArrayBuffer(str, urlMode));
+function decodeFallback(input: string, urlMode: boolean): Uint8Array {
+  let data = input.replace(whitespace, "");
+
+  // Strip and verify optional padding
+  const padStart = data.indexOf("=");
+  if (padStart !== -1) {
+    const padding = data.length - padStart;
+    if (
+      padding > 2 || (padding === 2 && data[padStart + 1] !== "=") ||
+      data.length % 4 !== 0
+    ) {
+      throw new SyntaxError("Invalid base64 padding");
+    }
+    data = data.substring(0, padStart);
+  }
+
+  const len = data.length;
+  if (len % 4 === 1) {
+    throw new SyntaxError("Invalid base64 length");
+  }
+
+  const table = urlMode ? lookupUrl : lookup;
+  const bytes = new Uint8Array((len * 3) >> 2);
+  let p = 0;
+  for (let i = 0; i < len; i += 4) {
+    const remaining = len - i;
+    const e1 = table[data.charCodeAt(i)];
+    const e2 = table[data.charCodeAt(i + 1)];
+    const e3 = remaining > 2 ? table[data.charCodeAt(i + 2)] : 0;
+    const e4 = remaining > 3 ? table[data.charCodeAt(i + 3)] : 0;
+    // Characters above 255 index out of range (undefined), which also fails this check
+    if (!((e1 | e2 | e3 | e4) < 64)) {
+      throw new SyntaxError(`Invalid ${urlMode ? "base64url" : "base64"} character`);
+    }
+    bytes[p++] = (e1 << 2) | (e2 >> 4);
+    if (remaining > 2) bytes[p++] = ((e2 & 15) << 4) | (e3 >> 2);
+    if (remaining > 3) bytes[p++] = ((e3 & 3) << 6) | e4;
+  }
+  return bytes;
+}
+
+function assertString(str: unknown): asserts str is string {
+  if (typeof str !== "string") {
+    throw new TypeError("Expected a string");
+  }
 }
 
 /**
- * Convenience function for converting a javascript string to base64
+ * Encode binary data as base64 (or base64url, without padding, if `urlMode` is true).
  * @public
  *
- * @param {string} str - String to be converted to base64
- * @param {boolean} [urlMode] - If set to true, URL mode string will be returned
- * @returns {string} - Base64 encoded
-string
+ * @param {BinaryInput} data - Uint8Array, Node.js Buffer, any other typed array/DataView, or ArrayBuffer
+ * @param {boolean} [urlMode] - If set to true, a base64url string without padding is returned
+ * @returns {string} - Base64 representation of data
+ */
+function fromBytes(data: BinaryInput, urlMode?: boolean): string {
+  const bytes = asBytes(data);
+  if (hasNative) {
+    return (bytes as unknown as NativeUint8Array).toBase64(
+      urlMode ? { alphabet: "base64url", omitPadding: true } : undefined,
+    );
+  }
+  return encodeFallback(bytes, !!urlMode);
+}
+
+/**
+ * Decode a base64 (or base64url if `urlMode` is true) string to an Uint8Array.
+ *
+ * Padding is optional and ASCII whitespace is ignored.
+ * @public
+ *
+ * @param {string} str - Base64 or base64url encoded data
+ * @param {boolean} [urlMode] - If set to true, base64url is expected
+ * @returns {Uint8Array} - Decoded data
+ * @throws {SyntaxError} - If the input contains invalid characters, padding or length
+ */
+function toBytes(str: string, urlMode?: boolean): Uint8Array {
+  assertString(str);
+  if (hasNative) {
+    return (Uint8Array as unknown as NativeUint8ArrayConstructor).fromBase64(str, {
+      alphabet: urlMode ? "base64url" : "base64",
+      lastChunkHandling: "loose",
+    });
+  }
+  return decodeFallback(str, !!urlMode);
+}
+
+/**
+ * Encode binary data as base64 (or base64url, without padding, if `urlMode` is true).
+ *
+ * Accepts any typed array or DataView too, only the viewed bytes are encoded.
+ * @public
+ *
+ * @param {BinaryInput} arrBuf - ArrayBuffer, Uint8Array, Node.js Buffer or any other ArrayBufferView
+ * @param {boolean} [urlMode] - If set to true, a base64url string without padding is returned
+ * @returns {string} - Base64 representation of data
+ */
+function fromArrayBuffer(arrBuf: BinaryInput, urlMode?: boolean): string {
+  return fromBytes(arrBuf, urlMode);
+}
+
+/**
+ * Decode a base64 (or base64url if `urlMode` is true) string to an ArrayBuffer.
+ * @public
+ *
+ * @param {string} data - Base64 or base64url encoded data
+ * @param {boolean} [urlMode] - If set to true, base64url is expected
+ * @returns {ArrayBuffer} - Decoded data
+ * @throws {SyntaxError} - If the input contains invalid characters, padding or length
+ */
+function toArrayBuffer(data: string, urlMode?: boolean): ArrayBuffer {
+  // Both implementations return a freshly allocated, exactly sized buffer
+  return toBytes(data, urlMode).buffer as ArrayBuffer;
+}
+
+/**
+ * Encode a string (as UTF-8) to base64 (or base64url, without padding, if `urlMode` is true).
+ * @public
+ *
+ * @param {string} str - String to be encoded
+ * @param {boolean} [urlMode] - If set to true, a base64url string without padding is returned
+ * @returns {string} - Base64 encoded string
  */
 function fromString(str: string, urlMode?: boolean): string {
-  return fromArrayBuffer(new TextEncoder().encode(str).buffer, urlMode);
+  assertString(str);
+  return fromBytes(new TextEncoder().encode(str), urlMode);
 }
 
 /**
- * Function to validate base64
+ * Decode base64 (or base64url if `urlMode` is true) to a string, interpreting the data as UTF-8.
  * @public
- * @param {string} encoded - Base64 or Base64url encoded data
- * @param {boolean} [urlMode] - If set to true, base64url will be expected
+ *
+ * @param {string} str - Base64 or base64url encoded string
+ * @param {boolean} [urlMode] - If set to true, base64url is expected
+ * @returns {string} - Decoded string
+ * @throws {SyntaxError} - If the input contains invalid characters, padding or length
+ */
+function toString(str: string, urlMode?: boolean): string {
+  return new TextDecoder().decode(toBytes(str, urlMode));
+}
+
+/**
+ * Check whether a string is valid base64 (or base64url if `urlMode` is true).
+ *
+ * Base64 padding is optional but must be correct when present. Base64url must be unpadded.
+ * Whitespace is not allowed. A string that validates is always accepted by the decoders.
+ * @public
+ *
+ * @param {string} encoded - Base64 or base64url encoded data
+ * @param {boolean} [urlMode] - If set to true, base64url is expected
  * @returns {boolean} - Valid base64/base64url?
  */
 function validate(encoded: string, urlMode?: boolean): boolean {
-  // Bail out if not string
   if (!(typeof encoded === "string" || (encoded as unknown) instanceof String)) {
     return false;
   }
-
-  // Go on validate
-  try {
-    return urlMode ? base64UrlPattern.test(encoded) : base64Pattern.test(encoded);
-  } catch (_e) {
-    return false;
-  }
+  return (urlMode ? base64UrlPattern : base64Pattern).test(encoded as string);
 }
 
 /**
  * @namespace base64
  */
 const base64 = {
-  toString: toString,
-  fromString: fromString,
-  toArrayBuffer: toArrayBuffer,
-  fromArrayBuffer: fromArrayBuffer,
-  validate: validate,
+  toString,
+  fromString,
+  toArrayBuffer,
+  fromArrayBuffer,
+  toBytes,
+  fromBytes,
+  validate,
 };
 
-export { base64, fromArrayBuffer, fromString, toArrayBuffer, toString, validate };
+export {
+  base64,
+  fromArrayBuffer,
+  fromBytes,
+  fromString,
+  toArrayBuffer,
+  toBytes,
+  toString,
+  validate,
+};
+
+// Default export, for drop-in compatibility with 1.x (`import base64 from "@hexagon/base64"`)
+export default base64;

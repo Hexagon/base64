@@ -9,7 +9,7 @@ url: https://base64.56k.guru
 aux_links:
   GitHub Repository: https://github.com/hexagon/base64
   NPM Library: https://www.npmjs.com/package/@hexagon/base64
-  Deno Library: https://deno.land/x/b64
+  JSR Library: https://jsr.io/@hexagon/base64
 
 plugins:
   - jekyll-relative-links

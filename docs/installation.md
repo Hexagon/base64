@@ -22,6 +22,9 @@ JavaScript:
 	// ESM Import
 	import { base64 } from "@hexagon/base64";
 
+	// ... or default import (same object)
+	import base64 from "@hexagon/base64";
+
 	// ... or CommonJS Require
 	const { base64 } = require("@hexagon/base64");
 ```
@@ -35,24 +38,14 @@ import { base64 } from "@hexagon/base64";
 
 ### Deno
 
-JavaScript:
-
 ```javascript
-// Deno.land/x
-import { base64 } from "https://deno.land/x/b64@2.0.3/src/base64.ts";
-
-// ... or jsr.io
-import { base64 } from "jsr:@hexagon/base64@2.0.3";
+import { base64 } from "jsr:@hexagon/base64@3";
 ```
 
-TypeScript:
+### Bun
 
-```
-// Deno.land/x
-import { base64 } from "https://deno.land/x/b64@2.0.3/src/base64.ts";
-
-// ... or jsr.io
-import { base64 } from "jsr:@hexagon/base64@2.0.3";
+```bash
+bun add @hexagon/base64
 ```
 
 ### Browser
@@ -68,14 +61,14 @@ import { base64 } from "jsr:@hexagon/base64@2.0.3";
 For a [UMD](https://github.com/umdjs/umd)-module (standalone, [RequireJS](https://requirejs.org/), etc.):
 
 ```html
-<script src="https://cdn.jsdelivr.net/npm/@hexagon/base64@2/dist/base64.umd.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/@hexagon/base64@3/dist/base64.umd.js"></script>
 ```
 
 As an [ES-module](https://developer.mozilla.org/en-US/docs/Web/JavaScript/Guide/Modules):
 
 ```html
 <script type="module">
-    import { base64 } from "https://cdn.jsdelivr.net/npm/@hexagon/base64@2/dist/base64.js";
+    import { base64 } from "https://cdn.jsdelivr.net/npm/@hexagon/base64@3/dist/base64.js";
     // ... see 'Usage' section ...
 </script>
 ```
