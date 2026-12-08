@@ -12,12 +12,17 @@ Encode, decode and validate base64/base64url to string/arraybuffer and vice-vers
 [![MIT License](https://img.shields.io/badge/license-MIT-blue.svg)](https://github.com/Hexagon/base64/blob/master/LICENSE) 
 
 *   Supports regular base64 and base64url
-*   Convert to/from string or arraybuffer
+*   Convert to/from string, `Uint8Array`/`Buffer`/any typed array, or `ArrayBuffer`
+*   Uses the native ES2026 `Uint8Array.fromBase64`/`toBase64` when available, with an identical
+    pure JavaScript fallback everywhere else
+*   Strict: invalid input throws a `SyntaxError` instead of decoding to garbage
+*   Streaming encode/decode of large payloads with standard Web Streams
 *   Validate / identify base64 and base64url
-*   Works in Node.js >=4.0 (both require and import).
-*   Works in Deno >=1.16.
-*   Works in browsers as standalone, UMD or ES-module.
-*   Includes [TypeScript](https://www.typescriptlang.org/) typings.
+*   Works in Node.js >=18 (both require and import), Deno, Bun and browsers (UMD or ES-module).
+*   Includes [TypeScript](https://www.typescriptlang.org/) typings. Zero dependencies, ~3 kB minified.
+
+> **Upgrading from 1.x or 2.x?** 3.x is a drop-in replacement for both, `import base64 from` and
+> `import { base64 } from` both work. See the [migration guide](https://base64.56k.guru/migration.html).
 
 
 ```javascript
@@ -42,11 +47,6 @@ Full documentation available at [base64.56k.guru](https://base64.56k.guru)
 npm install @hexagon/base64 --save
 ```
 
-**Deno (x):**
-```js
-import { base64 } from "https://deno.land/x/b64@2.0.4/src/base64.ts";
-```
-
 **Deno (jsr.io):**
 ```js
 import { base64 } from "jsr:@hexagon/base64";
@@ -56,13 +56,21 @@ For browser/cdn usage, refer to the documentation.
 
 ### Quick API
 
- - __fromArrayBuffer(buffer, urlMode)__ - Encodes `ArrayBuffer` into base64 or base64url if urlMode(optional) is true
- - __toArrayBuffer(str, urlMode)__ - Decodes base64url string (or base64url string if urlMode is true) to `ArrayBuffer`
+ - __fromBytes(data, urlMode)__ - Encodes `Uint8Array` (or any typed array, `DataView`, `ArrayBuffer`) into base64, or unpadded base64url if urlMode(optional) is true
+ - __toBytes(str, urlMode)__ - Decodes base64 string (or base64url string if urlMode is true) to `Uint8Array`
+
+ - __fromArrayBuffer(buffer, urlMode)__ - Same as `fromBytes`
+ - __toArrayBuffer(str, urlMode)__ - Decodes base64 string (or base64url string if urlMode is true) to `ArrayBuffer`
 
  - __fromString(str, urlMode)__ - Encodes `String` into base64 string(base64url string if urlMode is true)
  - __toString(str, urlMode)__ - Decodes base64 or base64url string to `String`
 
-- __validate(str, urlMode)__ - Returns true if `String` str is valid base64/base64 dependending on urlMode
+- __encodeStream(urlMode)__ - `TransformStream` from binary chunks to base64 string chunks, for large payloads
+- __decodeStream(urlMode)__ - `TransformStream` from base64 string chunks to `Uint8Array` chunks
+
+- __validate(str, urlMode)__ - Returns true if `String` str is valid base64/base64url depending on urlMode
+
+All decoding functions accept optional padding, ignore whitespace, and throw `SyntaxError` on invalid input.
 
 ## Contributing
 

@@ -12,18 +12,46 @@ nav_order: 1
 This library is your go-to solution for encoding, decoding, and validating base64 and base64url for strings and array buffers. Written as a ES-module with full typings, it operates in any environment - like Node, Deno, Bun and browsers.
 
 - Supports regular base64 and base64url
-- Convert to/from string or arraybuffer
+- Convert to/from string, `Uint8Array`/`Buffer`/any typed array, or `ArrayBuffer`
+- Uses the native ES2026 `Uint8Array.fromBase64`/`toBase64` when available, with an identical pure JavaScript fallback
+- Strict: invalid input throws a `SyntaxError` instead of decoding to garbage
+- Streaming encode/decode of large payloads with standard Web Streams
 - Validate / identify base64 and base64url
-- Works in Node.js >=4.0 (both require and import).
-- Works in Deno >=1.16.
-- Works in browsers as standalone, UMD, or ES-module.
+- Works in Node.js >=18 (both require and import), Deno, Bun and browsers (UMD or ES-module).
 - Includes [TypeScript](https://www.typescriptlang.org/) typings.
 
 # Usage
 
+## fromBytes(data, urlMode)
+
+This method encodes binary data into a base64 string. By default, it encodes to regular base64, but if the optional `urlMode` parameter is set to `true`, it will encode to unpadded base64url instead.
+
+```javascript
+	const bytes = new Uint8Array([1, 2, 3]);
+	const encoded = base64.fromBytes(bytes); // "AQID"
+```
+
+### Parameters
+
+- **data** (`Uint8Array`, Node.js `Buffer`, any other typed array, `DataView` or `ArrayBuffer`): The data to encode. For views, only the viewed bytes are encoded.
+- **urlMode** (`Boolean`, Optional): When set to true, encoding is done to base64url. Default is `false`.
+
+## toBytes(str, urlMode)
+
+This method decodes a base64 or base64url string to a `Uint8Array`. Throws a `SyntaxError` on invalid input.
+
+```javascript
+	const bytes = base64.toBytes("AQID"); // Uint8Array [1, 2, 3]
+```
+
+### Parameters
+
+- **str** (`String`): The base64 or base64url encoded string that needs to be decoded.
+- **urlMode** (`Boolean`, Optional): When set to true, it expects a base64url string. Default is `false`.
+
 ## fromArrayBuffer(buffer, urlMode)
 
-This method encodes an `ArrayBuffer` into a base64 string. By default, it encodes to regular base64, but if the optional `urlMode` parameter is set to `true`, it will encode to base64url instead.
+Same as `fromBytes`. Accepts an `ArrayBuffer` as well as any typed array or `DataView`.
 
 ```javascript
 	const buffer = new ArrayBuffer(8); 
@@ -32,10 +60,10 @@ This method encodes an `ArrayBuffer` into a base64 string. By default, it encode
 
 ### Parameters
 
-- **buffer** (`ArrayBuffer`): The input ArrayBuffer that needs to be encoded.
+- **buffer** (`ArrayBuffer`, or any typed array/`DataView`): The data that needs to be encoded.
 - **urlMode** (`Boolean`, Optional): When set to true, encoding is done to base64url. Default is `false`.
 
-## toArrayBuffer(buffer, urlMode)
+## toArrayBuffer(str, urlMode)
 
 This method decodes a base64 or base64url string to an `ArrayBuffer`
 
@@ -54,16 +82,15 @@ This method decodes a base64 or base64url string to an `ArrayBuffer`
 This method encodes a regular string to base64 or base64url string.
 
 ```javascript
-	const buffer = new ArrayBuffer(8); 
-	const encoded = base64.fromArrayBuffer(buffer);
+	const encoded = base64.fromString("Hello World"); // "SGVsbG8gV29ybGQ="
 ```
 
 ### Parameters
 
-- **str** (`String`): The string to be encoded.
+- **str** (`String`): The string to be encoded (as UTF-8).
 - **urlMode** (`Boolean`, Optional): When set to true, encoding is done to base64url. Default is `false`.
 
-## toString(buffer, urlMode)
+## toString(str, urlMode)
 
 This method decodes a base64 or base64url string to a regular string.
 
@@ -77,9 +104,39 @@ This method decodes a base64 or base64url string to a regular string.
 - **str** (`String`): The base64 or base64url encoded string that needs to be decoded.
 - **urlMode** (`Boolean`, Optional): When set to true, it expects a base64url string. Default is `false`.
 
+## encodeStream(urlMode) / decodeStream(urlMode)
+
+For large payloads, these return standard Web `TransformStream`s, so data is processed chunk by
+chunk instead of being held in memory as a whole. They work in Node.js >= 18, Deno, Bun and browsers.
+
+- `encodeStream` takes binary chunks (`Uint8Array`, `Buffer`, any typed array or `ArrayBuffer`) and
+  produces base64 string chunks.
+- `decodeStream` takes string chunks and produces `Uint8Array` chunks.
+
+The output is identical to `fromBytes`/`toBytes` on the whole input, regardless of how the input is
+split into chunks. Invalid input errors the stream with a `SyntaxError`.
+
+```javascript
+import { decodeStream, encodeStream } from "@hexagon/base64";
+
+// Encode a download to base64 without buffering it
+const response = await fetch("https://example.com/large-file.bin");
+const base64Text = response.body.pipeThrough(encodeStream());
+
+// Decode a base64 text stream back to bytes
+const bytes = base64Text.pipeThrough(decodeStream());
+```
+
+These are named exports only, not members of the `base64` object, so bundlers can drop them when
+unused.
+
+### Parameters
+
+- **urlMode** (`Boolean`, Optional): When set to true, base64url is produced/expected. Default is `false`.
+
 ## validate(str, urlMode)
 
-This method validates a string to check if it's a valid base64 or base64url string.
+This method validates a string to check if it's a valid base64 or base64url string. Base64 padding is optional but must be correct when present, base64url must be unpadded, and whitespace is not allowed. A string that passes `validate` is always accepted by the decoding functions.
 
 ```js
 	const inputStr = "SGVsbG8gV29ybGQ=";
@@ -95,60 +152,16 @@ This method validates a string to check if it's a valid base64 or base64url stri
 
 ## Error Handling
 
-Below is a detailed guide on how the library handles errors and how you can utilize these mechanisms in your application.
-
-## Data Validation
-
-The library has a built-in method for validating base64/base64url encoded strings:
-
-```javascript
-base64.validate = (encoded, urlMode) => {
-    // Bail out if not string
-    if (!(typeof encoded === "string" || encoded instanceof String)) {
-        return false;
-    }
-
-    // Go on validate
-    try {
-        if (urlMode) {
-            return /^[-A-Za-z0-9\-_]*$/.test(encoded);
-        } else {
-            return /^[-A-Za-z0-9+/]*={0,3}$/.test(encoded);
-        }
-    } catch (_e) {
-        return false;
-    }
-};
-```
-
-Here's a breakdown:
-
-- **Early Return for Non-strings:** If the input `encoded` is not of type string, the method immediately returns `false`.
-    
-- **Regex Validation:** Depending on the `urlMode`, it will validate the input string against regular Base64 or Base64url patterns. If the string does not match the pattern, it indicates the string is not a valid encoded string.
-    
-- **Exception Handling:** In the unlikely event of a regex test throwing an exception, the catch block ensures the function returns `false`, signaling the validation failed.
-
-## Implicit Error Handling
-
-The methods `toArrayBuffer`, `fromArrayBuffer`, `toString`, and `fromString` do not have explicit error handling. This design means if an issue arises (like a malformed base64 string), JavaScript's default error mechanisms will take over. Hence, when using these functions, it's essential to implement try-catch blocks in your application for comprehensive error handling.
-
-For example:
+- `toBytes`, `toArrayBuffer` and `toString` throw a `SyntaxError` if the input contains characters outside the selected alphabet, has misplaced or incorrect padding, or has an impossible length. Missing padding and ASCII whitespace (spaces, tabs, line breaks) are accepted.
+- All functions taking a string throw a `TypeError` if passed something else.
+- `validate` never throws, it returns `false` for anything that is not a string.
 
 ```javascript
 try {
-    const decodedBuffer = base64.toArrayBuffer(someEncodedString);
+    const bytes = base64.toBytes(untrustedInput, true);
 } catch (error) {
-    console.error("Failed to decode the string: ", error.message);
+    // error.name === "SyntaxError"
 }
 ```
 
-In this way, any errors during the decoding process will be caught and can be handled appropriately in the application.
-
-{% include display.html %}
-
-## Recommendations
-
-- **Always Validate:** Before attempting to decode, it's a good practice to validate the encoded string using the `validate` method. This step can prevent potential issues down the line.
-    
-- **Wrap in Try-Catch:** Given the implicit error handling design, always wrap your calls to `base64` methods within a try-catch block for safety.
+Versions before 3.0 did not throw on invalid input, but silently decoded it to incorrect data.
